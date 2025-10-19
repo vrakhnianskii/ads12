@@ -1,0 +1,443 @@
+import { useState, useMemo } from "react";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { metricCategories, Metric } from "@/data/metrics";
+import { Plus, X, Parentheses } from "lucide-react";
+
+interface FormulaElement {
+  id: string;
+  type: 'metric' | 'operator' | 'number' | 'bracket-open' | 'bracket-close';
+  value: string;
+  metricName?: string;
+}
+
+interface CalculatedMetricDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}
+
+export default function CalculatedMetricDialog({ open, onOpenChange }: CalculatedMetricDialogProps) {
+  const [metricName, setMetricName] = useState("");
+  const [format, setFormat] = useState<"number" | "currency">("number");
+  const [currency, setCurrency] = useState("USD");
+  const [formula, setFormula] = useState<FormulaElement[]>([]);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchValue, setSearchValue] = useState("");
+  const [insertPosition, setInsertPosition] = useState<number | null>(null);
+
+  const metricsByCategory = useMemo(() => {
+    const grouped: Record<string, Array<Metric & { categoryName: string; subcategoryName?: string }>> = {};
+    
+    metricCategories.forEach((category) => {
+      if (category.id === 'calculated') return;
+      
+      const categoryKey = category.name;
+      if (!grouped[categoryKey]) grouped[categoryKey] = [];
+
+      if (category.subcategories) {
+        category.subcategories.forEach((subcategory) => {
+          subcategory.metrics.forEach((metric) => {
+            grouped[categoryKey].push({
+              ...metric,
+              categoryName: category.name,
+              subcategoryName: subcategory.name,
+            });
+          });
+        });
+      } else if (category.metrics) {
+        category.metrics.forEach((metric) => {
+          grouped[categoryKey].push({
+            ...metric,
+            categoryName: category.name,
+          });
+        });
+      }
+    });
+    return grouped;
+  }, []);
+
+  const allMetrics = useMemo(() => {
+    return Object.values(metricsByCategory).flat();
+  }, [metricsByCategory]);
+
+  const filteredMetricsByCategory = useMemo(() => {
+    if (!searchValue) return metricsByCategory;
+    
+    const search = searchValue.toLowerCase();
+    const filtered: typeof metricsByCategory = {};
+    
+    Object.entries(metricsByCategory).forEach(([category, metrics]) => {
+      const matchingMetrics = metrics.filter(
+        (metric) =>
+          metric.name.toLowerCase().includes(search) ||
+          metric.categoryName.toLowerCase().includes(search) ||
+          metric.subcategoryName?.toLowerCase().includes(search)
+      );
+      if (matchingMetrics.length > 0) {
+        filtered[category] = matchingMetrics;
+      }
+    });
+    
+    return filtered;
+  }, [metricsByCategory, searchValue]);
+
+  const insertElement = (type: FormulaElement['type'], value: string, metricName?: string) => {
+    const newElement: FormulaElement = {
+      id: Date.now().toString() + Math.random(),
+      type,
+      value,
+      metricName,
+    };
+    
+    if (insertPosition !== null && insertPosition >= 0 && insertPosition <= formula.length) {
+      const newFormula = [...formula];
+      newFormula.splice(insertPosition, 0, newElement);
+      setFormula(newFormula);
+      setInsertPosition(insertPosition + 1);
+    } else {
+      setFormula([...formula, newElement]);
+    }
+  };
+
+  const removeElement = (id: string) => {
+    const index = formula.findIndex(el => el.id === id);
+    setFormula(formula.filter((el) => el.id !== id));
+    if (insertPosition !== null && insertPosition > index) {
+      setInsertPosition(Math.max(0, insertPosition - 1));
+    }
+  };
+
+  const addOperator = (operator: string) => {
+    insertElement('operator', operator);
+  };
+
+  const addMetric = (metric: Metric & { categoryName: string; subcategoryName?: string }) => {
+    insertElement('metric', metric.id, metric.name);
+    setSearchOpen(false);
+    setSearchValue("");
+  };
+
+  const addNumber = () => {
+    const num = prompt("Введите число:");
+    if (num && !isNaN(Number(num))) {
+      insertElement('number', num);
+    }
+  };
+
+  const addBracketOpen = () => {
+    insertElement('bracket-open', '(');
+  };
+
+  const addBracketClose = () => {
+    insertElement('bracket-close', ')');
+  };
+
+  const getElementDisplay = (element: FormulaElement) => {
+    switch (element.type) {
+      case 'metric':
+        return element.metricName || element.value;
+      case 'operator':
+        return ` ${element.value} `;
+      case 'number':
+        return element.value;
+      case 'bracket-open':
+        return '(';
+      case 'bracket-close':
+        return ')';
+      default:
+        return element.value;
+    }
+  };
+
+  const handleSave = () => {
+    if (!metricName.trim()) {
+      alert("Введите название метрики");
+      return;
+    }
+    if (formula.length === 0) {
+      alert("Создайте формулу");
+      return;
+    }
+
+    console.log("Сохранение вычисляемой метрики:", {
+      name: metricName,
+      format,
+      currency: format === 'currency' ? currency : undefined,
+      formula,
+    });
+
+    onOpenChange(false);
+    setMetricName("");
+    setFormula([]);
+    setFormat("number");
+    setCurrency("USD");
+    setInsertPosition(null);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto" data-testid="dialog-calculated-metric">
+        <DialogHeader>
+          <DialogTitle>Создать вычисляемый показатель</DialogTitle>
+        </DialogHeader>
+
+        <div className="space-y-6 py-4">
+          <div className="space-y-2">
+            <Label htmlFor="metric-name">Название показателя</Label>
+            <Input
+              id="metric-name"
+              value={metricName}
+              onChange={(e) => setMetricName(e.target.value)}
+              placeholder="Например: ROI, Custom CTR..."
+              data-testid="input-metric-name"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="format">Формат</Label>
+              <Select value={format} onValueChange={(value: "number" | "currency") => setFormat(value)}>
+                <SelectTrigger id="format" data-testid="select-format">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="number">Число</SelectItem>
+                  <SelectItem value="currency">Валюта</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            {format === 'currency' && (
+              <div className="space-y-2">
+                <Label htmlFor="currency">Валюта</Label>
+                <Select value={currency} onValueChange={setCurrency}>
+                  <SelectTrigger id="currency" data-testid="select-currency">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="USD">USD ($)</SelectItem>
+                    <SelectItem value="EUR">EUR (€)</SelectItem>
+                    <SelectItem value="GBP">GBP (£)</SelectItem>
+                    <SelectItem value="RUB">RUB (₽)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <Label>Формула</Label>
+              {insertPosition !== null && (
+                <span className="text-xs text-muted-foreground">
+                  Вставка после позиции {insertPosition}
+                </span>
+              )}
+            </div>
+            <div className="min-h-[60px] p-3 border rounded-md bg-muted/50 flex flex-wrap items-center gap-2">
+              {formula.length === 0 ? (
+                <span className="text-muted-foreground text-sm">Добавьте элементы формулы...</span>
+              ) : (
+                <>
+                  {insertPosition === 0 && (
+                    <div className="w-0.5 h-6 bg-primary animate-pulse" />
+                  )}
+                  <button
+                    onClick={() => setInsertPosition(0)}
+                    className="w-6 h-6 flex items-center justify-center rounded hover:bg-primary/10 text-muted-foreground hover:text-primary transition-colors"
+                    title="Вставить в начало"
+                  >
+                    <Plus className="w-3 h-3" />
+                  </button>
+                  {formula.map((element, index) => (
+                    <div key={element.id} className="flex items-center gap-1">
+                      {insertPosition === index + 1 && (
+                        <div className="w-0.5 h-6 bg-primary animate-pulse" />
+                      )}
+                      <div
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded cursor-pointer transition-all ${
+                        element.type === 'metric' 
+                          ? 'bg-primary/10 text-primary hover:bg-primary/20' 
+                          : element.type === 'operator'
+                          ? 'bg-secondary text-secondary-foreground hover:bg-secondary/80'
+                          : 'bg-background border hover:border-primary'
+                      }`}
+                      onClick={() => setInsertPosition(index + 1)}
+                      data-testid={`formula-element-${element.id}`}
+                    >
+                      <span className="text-sm font-medium">{getElementDisplay(element)}</span>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removeElement(element.id);
+                        }}
+                        className="hover:text-destructive"
+                        data-testid={`button-remove-element-${element.id}`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+              {insertPosition === formula.length && formula.length > 0 && (
+                <div className="w-0.5 h-6 bg-primary animate-pulse" />
+              )}
+            </div>
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <span>💡 Кликните на элемент, чтобы установить позицию вставки</span>
+              {insertPosition !== null && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setInsertPosition(null)}
+                  className="h-6 px-2"
+                >
+                  Сбросить позицию
+                </Button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <Popover open={searchOpen} onOpenChange={setSearchOpen}>
+                <PopoverTrigger asChild>
+                  <Button variant="outline" size="sm" data-testid="button-add-metric">
+                    <Plus className="w-4 h-4 mr-1" />
+                    Добавить показатель
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-[500px] p-0" align="start">
+                  <Command>
+                    <CommandInput 
+                      placeholder="Поиск показателя..." 
+                      value={searchValue}
+                      onValueChange={setSearchValue}
+                      data-testid="input-search-metric"
+                    />
+                    <CommandList className="max-h-[400px]">
+                      <CommandEmpty>Показатели не найдены</CommandEmpty>
+                      {Object.entries(filteredMetricsByCategory).map(([categoryName, metrics]) => (
+                        <CommandGroup key={categoryName} heading={categoryName}>
+                          {metrics.map((metric) => (
+                            <CommandItem
+                              key={metric.id}
+                              value={metric.id}
+                              onSelect={() => addMetric(metric)}
+                              data-testid={`metric-option-${metric.id}`}
+                            >
+                              <div className="flex flex-col">
+                                <span className="font-medium">{metric.name}</span>
+                                {metric.subcategoryName && (
+                                  <span className="text-xs text-muted-foreground">
+                                    {metric.subcategoryName}
+                                  </span>
+                                )}
+                              </div>
+                            </CommandItem>
+                          ))}
+                        </CommandGroup>
+                      ))}
+                    </CommandList>
+                  </Command>
+                </PopoverContent>
+              </Popover>
+
+              <Button variant="outline" size="sm" onClick={addNumber} data-testid="button-add-number">
+                <Plus className="w-4 h-4 mr-1" />
+                Число
+              </Button>
+
+              <div className="flex gap-1">
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={() => addOperator('+')}
+                  data-testid="button-operator-add"
+                >
+                  +
+                </Button>
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={() => addOperator('-')}
+                  data-testid="button-operator-subtract"
+                >
+                  -
+                </Button>
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={() => addOperator('*')}
+                  data-testid="button-operator-multiply"
+                >
+                  ×
+                </Button>
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={() => addOperator('/')}
+                  data-testid="button-operator-divide"
+                >
+                  ÷
+                </Button>
+              </div>
+
+              <Button variant="outline" size="sm" onClick={addBracketOpen} data-testid="button-add-bracket-open">
+                (
+              </Button>
+              <Button variant="outline" size="sm" onClick={addBracketClose} data-testid="button-add-bracket-close">
+                )
+              </Button>
+            </div>
+          </div>
+
+          <div className="bg-muted/30 p-4 rounded-lg border border-dashed">
+            <p className="text-sm text-muted-foreground mb-2">
+              <strong>Всего доступно метрик:</strong> {allMetrics.length}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Текущая формула: {formula.map(getElementDisplay).join('')}
+            </p>
+          </div>
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)} data-testid="button-cancel">
+            Отмена
+          </Button>
+          <Button onClick={handleSave} data-testid="button-save">
+            Сохранить
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
